@@ -150,7 +150,7 @@ model.tokenizer.pad_token = model.tokenizer.eos_token
 
 **Cause**: `--network=none` removes the container's network namespace entirely. The `-p 8080:8080` port mapping silently does nothing because there's no container IP to forward to.
 
-> The jina-airgap CLI's "Air-gap verification" hint suggests this command - it's misleading. The fix is to *not* use `--network=none`. See [Issue tracker](https://github.com/jina-ai/jina-airgap/issues/new).
+> Older CLI versions printed a "Air-gap verification" hint that used `--network=none`. Don't follow it - the suggestion has been removed in current builds.
 
 **The real air-gap guarantee** is that `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` are baked into the image, so any code path that would download a weight fails immediately. Run normally with `-p 8080:8080` and trust the env vars.
 
@@ -199,14 +199,6 @@ docker system df               # see what's left
 **Cause**: the `LABEL org.opencontainers.image.source=https://github.com/jina-ai/jina-airgap` is missing from the Dockerfile.
 
 **Fix**: both `docker/Dockerfile.cpu` and `docker/Dockerfile.gpu` include this label. If you've forked, keep it. After fixing, retag and push - GitHub picks up the link on next push.
-
-## Bundle filename has duplicated `jina-` prefix
-
-**Symptom**: bundling `jina-embeddings-v5-text-nano` produces `jina-jina-embeddings-v5-text-nano-cpu.tar.gz` (double prefix).
-
-**Cause**: the default filename prepends `jina-` even when the model ID already starts with it.
-
-**Fix at the source**: this is being tracked - see issues. Workaround: pass `--output mymodel.tar.gz`.
 
 ## Got something else?
 
