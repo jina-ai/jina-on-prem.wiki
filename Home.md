@@ -4,7 +4,16 @@ Air-gapped deployment toolkit for Jina AI embedding, reranker, and reader models
 
 > **New here?** Start with the [Quick Start](Quick-Start) - first inference in under 5 minutes using a prebuilt image.
 
+![overview](images/03-deploy.gif)
+
 ## Two phases
+
+```mermaid
+flowchart LR
+    A[Bundle on networked machine] -->|USB / SCP / physical media| B[Deploy on air-gapped machine]
+    B --> C[Multi-schema API ready]
+    C --> D[Elasticsearch / your app]
+```
 
 1. **Bundle** (connected): `python jina-airgap.py bundle --model X` downloads weights and pinned deps, bakes them into a Docker image, exports as `.tar.gz`.
 2. **Deploy** (offline): `docker load < X.tar.gz && docker run -p 8080:8080 jina/X` brings up a server that simultaneously speaks OpenAI, Cohere, Gemini, and Voyage AI API schemas.
