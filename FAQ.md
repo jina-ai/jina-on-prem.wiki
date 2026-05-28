@@ -20,7 +20,7 @@ No. The toolkit has no analytics, no license check, no version-check ping. `HF_H
 No. Internet is only needed during *bundling* (downloading model weights). The bundle is a single `.tar.gz` that can be transferred via any approved channel.
 
 **Does the customer need a GPU?**
-No, but throughput will be much lower on CPU. See [Sizing & Hardware](Sizing-And-Hardware).
+No, but throughput will be much lower on CPU. A modern bf16-capable CPU (Sapphire Rapids / AMX, e.g. GCP `c3`) roughly halves the gap on embedding models - the server auto-enables bf16 autocast there. See [Sizing & Hardware](Sizing-And-Hardware).
 
 **Can we run multiple models on the same host?**
 Yes - each is a separate container on a separate port. With 1xL4 (24GB VRAM) you can hold two ~3GB-VRAM models comfortably.

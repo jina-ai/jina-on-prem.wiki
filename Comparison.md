@@ -42,7 +42,7 @@ flowchart TB
 | | vLLM | jina-airgap |
 |---|---|---|
 | Workload | LLM chat at scale | embeddings, reranking |
-| Throughput optimization | PagedAttention, continuous batching | batched SentenceTransformer.encode |
+| Throughput optimization | PagedAttention, continuous batching | batched SentenceTransformer.encode, CPU bf16 autocast (AMX) |
 | Multi-GPU sharding | tensor parallelism, pipeline parallelism | one model per container |
 | OpenAI compat | yes (chat completions) | yes (embeddings) |
 | Air-gap story | works offline if you preload, no toolchain | full bundle-and-transfer toolchain |

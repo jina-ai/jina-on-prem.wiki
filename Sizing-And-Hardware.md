@@ -19,10 +19,12 @@ or move to bigger GPU]
 | Image size | 2-4 GB | 8-12 GB |
 | Needs GPU on host | no | yes (CUDA 12.1+, driver 525+) |
 | Latency, single request | 200-2000 ms | 10-200 ms |
-| Throughput, batched | ~5-20 docs/s | 100-1000 docs/s |
+| Throughput, batched | ~5-20 docs/s (up to ~2x on bf16 CPUs, see below) | 100-1000 docs/s |
 | Cost on GCP (1 month, on-demand) | ~$50 (e2-standard-4) | ~$500 (g2-standard-4 + L4) |
 
 **Rule of thumb**: < 10 QPS sustained -> CPU is fine and a lot cheaper. > 10 QPS or latency-sensitive interactive use -> GPU.
+
+> **CPU bf16 speedup**: on CPUs with native bf16 matmul (Intel AMX on Sapphire Rapids+, or AVX512_BF16 on Cooper Lake / AMD Zen4) the server auto-enables bf16 autocast, giving roughly **1.8-2.5x** throughput on the embedding families (v5, v4, v2, code, clip-v1) with no measurable accuracy change. It is enabled by a startup probe per model, so models that don't benefit (rerankers, generative, xlm-roberta-flash) transparently stay on fp32. On older CPUs without those instructions it stays on fp32 (emulated bf16 would be slower). When choosing a cloud CPU, prefer a Sapphire Rapids generation (GCP `c3`, AWS `c7i`) to get this for free. See [Runtime tuning](#runtime-tuning).
 
 ## Per-model VRAM and recommended GPU
 
@@ -75,6 +77,24 @@ For higher throughput:
 2. **Use matryoshka** to truncate output dims at query time if the index dim doesn't need to be full size.
 3. **Multiple replicas.** A 4-vCPU + 1xL4 host can run one container. Two hosts -> 2x. Load balance with anything (nginx, HAProxy, ALB).
 4. **Bigger GPU.** A10G is ~2x L4, A100 ~4x for these models.
+5. **On CPU, pick a bf16-capable host** (Sapphire Rapids / AMX) - the server auto-enables bf16 autocast there for ~2x on embedding models. See [Runtime tuning](#runtime-tuning).
+
+## Runtime tuning
+
+All knobs are environment variables passed at `docker run -e ...`; all have safe auto-detecting defaults.
+
+| Env var | Default | Effect |
+|---|---|---|
+| `JINA_CPU_AUTOCAST` | `auto` | CPU bf16 autocast. `auto` enables it when the CPU has native bf16 (AMX / AVX512_BF16) **and** a startup probe confirms the loaded model stays accurate (cos-sim >= 0.99 vs fp32). Force with `bf16`, disable with `off`. No effect on GPU. |
+| `OMP_NUM_THREADS` | all cores | CPU inference thread count. Lower it to leave cores for other work, or pin it when co-locating multiple containers on one host. |
+| `JINA_DTYPE` | `float16` (GPU) | GPU compute dtype: `float16`, `bfloat16`, or `float32`. Use `float32` for jina-bert ALiBi models (v2 family) on GPU if you see NaNs under fp16. No effect on CPU (CPU dtype is controlled by `JINA_CPU_AUTOCAST`). |
+
+Check which path a running container took:
+
+```
+docker logs <container> 2>&1 | grep -i "bf16 autocast"
+# e.g. "CPU bf16 autocast: ENABLED (probe cos-sim=0.99997)"
+```
 
 ## Deployment topologies in the customer environment
 
