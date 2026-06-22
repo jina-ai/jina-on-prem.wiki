@@ -24,6 +24,8 @@ or move to bigger GPU]
 
 **Rule of thumb**: < 10 QPS sustained -> CPU is fine and a lot cheaper. > 10 QPS or latency-sensitive interactive use -> GPU.
 
+> **Maximum GPU throughput under concurrency**: the `:gpu-opt` image tags add server-side dynamic batching — **5-9x** on concurrent small requests, no client-side batching needed. See [GPU dynamic batching](#gpu-dynamic-batching--the-gpu-opt-images).
+
 > **CPU bf16 speedup**: on CPUs with native bf16 matmul (Intel AMX on Sapphire Rapids+, or AVX512_BF16 on Cooper Lake / AMD Zen4) the server auto-enables bf16 autocast, giving roughly **1.8-2.5x** throughput on the embedding families (v5, v4, v2, code, clip-v1) with no measurable accuracy change. It is enabled by a startup probe per model, so models that don't benefit (rerankers, generative, xlm-roberta-flash) transparently stay on fp32. On older CPUs without those instructions it stays on fp32 (emulated bf16 would be slower). When choosing a cloud CPU, prefer a Sapphire Rapids generation (GCP `c3`, AWS `c7i`) to get this for free. See [Runtime tuning](#runtime-tuning).
 
 ## Per-model VRAM and recommended GPU
@@ -79,6 +81,28 @@ For higher throughput:
 4. **Bigger GPU.** A10G is ~2x L4, A100 ~4x for these models.
 5. **On CPU, pick a bf16-capable host** (Sapphire Rapids / AMX) - the server auto-enables bf16 autocast there for ~2x on embedding models. See [Runtime tuning](#runtime-tuning).
 
+## GPU dynamic batching — the `:gpu-opt` images
+
+The stock `:gpu` server runs one `encode()` per request **on the event loop**, so concurrent requests serialize — 32 clients get the same throughput as 1, and you only saturate the GPU by hand-batching 32-256 inputs per request (knob #1 above). The **`:gpu-opt`** tags remove that: a single GPU worker thread **coalesces concurrent requests** and dynamically packs them into length-sorted, token-budgeted batches. Clients can send one input at a time and still saturate the L4.
+
+```bash
+docker run --gpus all -p 8080:8080 \
+  ghcr.io/jina-ai/jina-airgap/jina-embeddings-v5-text-nano:gpu-opt   # or -small
+```
+
+Same weights/deps as `:gpu`, drop-in API, **bf16 by default** (identical L4 speed to fp16, no SwiGLU/attention overflow risk; per-vector cos-sim >= 0.9999 vs fp32 and vs the stock `:gpu` output). Measured **end-to-end over HTTP** on one L4 (`g2-standard-8`):
+
+| traffic pattern | `:gpu` baseline | `:gpu-opt` | speedup |
+|---|---|---|---|
+| nano, 32 clients × 1 text | 1,267 tok/s | 10,501 | **8.3×** |
+| nano, 64 clients × mixed | 3,000 | 16,958 | **5.7×** |
+| nano, peak (bulk) | 16,134 | 20,743 | 1.3× |
+| small, 32 clients × 1 text | 454 | 4,308 | **9.5×** |
+| small, 64 clients × mixed | 1,231 | 6,803 | **5.5×** |
+| small, peak (bulk) | 6,841 | 8,417 | 1.2× |
+
+p99 latency at 32 concurrent clients drops from ~1.8 s to ~0.34 s (nano). The defaults are already optimal for both text models; tune via env (see [Runtime tuning](#runtime-tuning)). To spend the L4's spare VRAM, run **2 replicas** behind a round-robin LB — nano aggregate ~25,000 tok/s (~1.5× a single process, which is partly CPU-bound on 8 vCPU). Note: these are the same pure-encode kernels as the [throughput-math](#throughput-math) estimates above; the gap to those peaks is HTTP/tokenization/serialization overhead, which replicas recover.
+
 ## Runtime tuning
 
 All knobs are environment variables passed at `docker run -e ...`; all have safe auto-detecting defaults.
@@ -87,7 +111,11 @@ All knobs are environment variables passed at `docker run -e ...`; all have safe
 |---|---|---|
 | `JINA_CPU_AUTOCAST` | `auto` | CPU bf16 autocast. `auto` enables it when the CPU has native bf16 (AMX / AVX512_BF16) **and** a startup probe confirms the loaded model stays accurate (cos-sim >= 0.99 vs fp32). Force with `bf16`, disable with `off`. No effect on GPU. |
 | `OMP_NUM_THREADS` | all cores | CPU inference thread count. Lower it to leave cores for other work, or pin it when co-locating multiple containers on one host. |
-| `JINA_DTYPE` | `float16` (GPU) | GPU compute dtype: `float16`, `bfloat16`, or `float32`. Use `float32` for jina-bert ALiBi models (v2 family) on GPU if you see NaNs under fp16. No effect on CPU (CPU dtype is controlled by `JINA_CPU_AUTOCAST`). |
+| `JINA_DTYPE` | `float16` (GPU) | GPU compute dtype: `float16`, `bfloat16`, or `float32`. Use `float32` for jina-bert ALiBi models (v2 family) on GPU if you see NaNs under fp16. On the `:gpu-opt` images the default is `bfloat16` (same L4 speed, overflow-safe). No effect on CPU (CPU dtype is controlled by `JINA_CPU_AUTOCAST`). |
+| `JINA_BATCH_TOKENS` | `4096` | **`:gpu-opt` only.** Token budget per forward (sum of padded lengths) — the measured throughput knee for v5-text. Lower = tighter padding; higher = bigger batches. `0` = autotune to ~90% VRAM at startup. |
+| `JINA_ATTN` | `sdpa` | **`:gpu-opt` only.** Attention impl: `sdpa` (mem-efficient, default), `eager`, or `flash_attention_2`. EuroBERT's float mask means SDPA already gives the win; flash-attn is not installed and would not engage. |
+| `JINA_BATCH_WAIT_MS` | `5` | **`:gpu-opt` only.** Request-coalescing window — how long the worker waits to merge concurrent requests into one batch. |
+| `JINA_MAX_BATCH_ROWS` | `2048` | **`:gpu-opt` only.** Hard cap on rows per forward; CUDA-OOM backoff splits and retries below this (never truncates inputs). |
 
 Check which path a running container took:
 

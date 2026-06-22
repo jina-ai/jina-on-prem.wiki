@@ -69,7 +69,7 @@ docker run -d --name jina-nano -p 8080:8080 \
 docker logs -f jina-nano   # watch for "Uvicorn running on http://0.0.0.0:8080"
 ```
 
-For GPU: add `--gpus all` and use the `:gpu` tag.
+For GPU: add `--gpus all` and use the `:gpu` tag. For **maximum throughput under concurrency**, use the `:gpu-opt` tag instead — same model, with server-side dynamic batching (5-9× on concurrent requests). See [Sizing & Hardware → GPU dynamic batching](Sizing-And-Hardware#gpu-dynamic-batching--the-gpu-opt-images).
 
 ## 5. Verify
 
