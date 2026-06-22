@@ -90,18 +90,20 @@ docker run --gpus all -p 8080:8080 \
   ghcr.io/jina-ai/jina-airgap/jina-embeddings-v5-text-nano:gpu-opt   # or -small
 ```
 
-Same weights/deps as `:gpu`, drop-in API, **bf16 by default** (identical L4 speed to fp16, no SwiGLU/attention overflow risk; per-vector cos-sim >= 0.9999 vs fp32 and vs the stock `:gpu` output). Measured **end-to-end over HTTP** on one L4 (`g2-standard-8`):
+Same weights/deps as `:gpu`, drop-in API, **fp16 by default** (matches the stock `:gpu` dtype — zero dtype-induced drift; per-vector cos-sim 0.9999981 vs fp32, batch-invariant). For best throughput, clients should request **`encoding_format: "base64"`** — byte-identical fp32 output, far cheaper to serialize than a JSON float array (the OpenAI Python/Node SDKs do this by default). Measured **end-to-end over HTTP** on one L4 (`g2-standard-8`), base64:
 
 | traffic pattern | `:gpu` baseline | `:gpu-opt` | speedup |
 |---|---|---|---|
-| nano, 32 clients × 1 text | 1,267 tok/s | 10,501 | **8.3×** |
-| nano, 64 clients × mixed | 3,000 | 16,958 | **5.7×** |
-| nano, peak (bulk) | 16,134 | 20,743 | 1.3× |
-| small, 32 clients × 1 text | 454 | 4,308 | **9.5×** |
-| small, 64 clients × mixed | 1,231 | 6,803 | **5.5×** |
-| small, peak (bulk) | 6,841 | 8,417 | 1.2× |
+| nano, 32 clients × 1 text | 1,267 tok/s | 14,550 | **~11×** |
+| nano, 64 clients × mixed | 3,000 | 27,341 | **~9×** |
+| nano, peak (bulk) | 16,134 | 36,415 | 2.3× |
+| small, 32 clients × 1 text | 454 | 5,176 | **~11×** |
+| small, 64 clients × mixed | 1,231 | 8,738 | **~7×** |
+| small, peak (bulk) | 6,841 | 10,887 | 1.6× |
 
-p99 latency at 32 concurrent clients drops from ~1.8 s to ~0.34 s (nano). The defaults are already optimal for both text models; tune via env (see [Runtime tuning](#runtime-tuning)). To spend the L4's spare VRAM, run **2 replicas** behind a round-robin LB — nano aggregate ~25,000 tok/s (~1.5× a single process, which is partly CPU-bound on 8 vCPU). Note: these are the same pure-encode kernels as the [throughput-math](#throughput-math) estimates above; the gap to those peaks is HTTP/tokenization/serialization overhead, which replicas recover.
+p99 latency at 32 concurrent clients drops from ~1.8 s to ~0.14 s (nano). The defaults are already optimal for both text models; tune via env (see [Runtime tuning](#runtime-tuning)). At peak, nano runs at ~82% of its pure-encode GPU ceiling (~44k tok/s) and small at ~82% (~13k). To spend the L4's spare VRAM, run **2 replicas** behind a round-robin LB (~1.5× aggregate; a single process is partly CPU-bound on 8 vCPU).
+
+> **Use `encoding_format: "base64"`.** With the default JSON float-array output, the server is serialization-bound and tops out far lower (nano bulk ~21k vs ~36k tok/s). base64 is byte-identical and is what the OpenAI SDK sends by default.
 
 ## Runtime tuning
 
@@ -111,7 +113,7 @@ All knobs are environment variables passed at `docker run -e ...`; all have safe
 |---|---|---|
 | `JINA_CPU_AUTOCAST` | `auto` | CPU bf16 autocast. `auto` enables it when the CPU has native bf16 (AMX / AVX512_BF16) **and** a startup probe confirms the loaded model stays accurate (cos-sim >= 0.99 vs fp32). Force with `bf16`, disable with `off`. No effect on GPU. |
 | `OMP_NUM_THREADS` | all cores | CPU inference thread count. Lower it to leave cores for other work, or pin it when co-locating multiple containers on one host. |
-| `JINA_DTYPE` | `float16` (GPU) | GPU compute dtype: `float16`, `bfloat16`, or `float32`. Use `float32` for jina-bert ALiBi models (v2 family) on GPU if you see NaNs under fp16. On the `:gpu-opt` images the default is `bfloat16` (same L4 speed, overflow-safe). No effect on CPU (CPU dtype is controlled by `JINA_CPU_AUTOCAST`). |
+| `JINA_DTYPE` | `float16` (GPU) | GPU compute dtype: `float16`, `bfloat16`, or `float32`. Use `float32` for jina-bert ALiBi models (v2 family) on GPU if you see NaNs under fp16. On the `:gpu-opt` images the default is `float16` (matches stock; cos-sim 0.9999981 vs fp32, 20× the headroom of bf16 and batch-invariant — bf16 is thinner and load-dependent). No effect on CPU (CPU dtype is controlled by `JINA_CPU_AUTOCAST`). |
 | `JINA_BATCH_TOKENS` | `4096` | **`:gpu-opt` only.** Token budget per forward (sum of padded lengths) — the measured throughput knee for v5-text. Lower = tighter padding; higher = bigger batches. `0` = autotune to ~90% VRAM at startup. |
 | `JINA_ATTN` | `sdpa` | **`:gpu-opt` only.** Attention impl: `sdpa` (mem-efficient, default), `eager`, or `flash_attention_2`. EuroBERT's float mask means SDPA already gives the win; flash-attn is not installed and would not engage. |
 | `JINA_BATCH_WAIT_MS` | `5` | **`:gpu-opt` only.** Request-coalescing window — how long the worker waits to merge concurrent requests into one batch. |
