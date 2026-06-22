@@ -63,7 +63,7 @@ how many models]
 
 ## Throughput math
 
-Rough throughput on a single L4, batch size 32:
+**Pure-encode** throughput on a single L4 (raw `model.encode()` kernel speed, batch size 32):
 
 | Model | Tokens/s | Documents/s (avg 50 tokens) |
 |---|---|---|
@@ -74,8 +74,10 @@ Rough throughput on a single L4, batch size 32:
 
 (Measure on the customer hardware. These are starting estimates from `scripts/benchmark.py`.)
 
+> **Pure-encode vs end-to-end — don't confuse them.** The table above is the **raw model kernel** speed: `model.encode()` in a tight loop at a fixed batch of 32, with **no HTTP, no per-request tokenization, no concurrency**. It is an upper bound on the model, not what a client sees. (Measured on an L4 the nano kernel actually peaks around **~44k tok/s at batch 128**; the bs32 figure is conservative.) What an *application* gets depends on the server: the stock `:gpu` server serializes concurrent requests and tops out far below this, whereas the **[`:gpu-opt`](#gpu-dynamic-batching--the-gpu-opt-images)** images deliver **27k–36k tok/s end-to-end** for nano — converting most of this kernel ceiling into real served throughput. So "~30k pure-encode" and "~36k end-to-end" are not in conflict: the latter uses larger, better-packed batches than the fixed-bs32 microbenchmark.
+
 For higher throughput:
-1. **Batch at the client.** Send 32-256 inputs per request, not one at a time.
+1. **Batch at the client** *(only needed on the stock `:gpu` / `:cpu` images).* Send 32-256 inputs per request, not one at a time. The **[`:gpu-opt`](#gpu-dynamic-batching--the-gpu-opt-images)** images coalesce concurrent requests server-side, so even one-input-per-request clients saturate the GPU.
 2. **Use matryoshka** to truncate output dims at query time if the index dim doesn't need to be full size.
 3. **Multiple replicas.** A 4-vCPU + 1xL4 host can run one container. Two hosts -> 2x. Load balance with anything (nginx, HAProxy, ALB).
 4. **Bigger GPU.** A10G is ~2x L4, A100 ~4x for these models.
