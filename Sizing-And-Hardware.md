@@ -103,7 +103,7 @@ Same weights/deps as `:gpu`, drop-in API, **fp16 by default** (matches the stock
 | small, 64 clients × mixed | 1,231 | 8,738 | **~7×** |
 | small, peak (bulk) | 6,841 | 10,887 | 1.6× |
 
-p99 latency at 32 concurrent clients drops from ~1.8 s to ~0.14 s (nano). The defaults are already optimal for both text models; tune via env (see [Runtime tuning](#runtime-tuning)). At peak, nano runs at ~82% of its pure-encode GPU ceiling (~44k tok/s) and small at ~82% (~13k). To spend the L4's spare VRAM, run **2 replicas** behind a round-robin LB (~1.5× aggregate; a single process is partly CPU-bound on 8 vCPU).
+p99 latency at 32 concurrent clients drops from ~1.8 s to ~0.14 s (nano). The defaults are already optimal for both text models; tune via env (see [Runtime tuning](#runtime-tuning)). At peak, nano runs at ~82% of its pure-encode GPU ceiling (~44k tok/s) and small at ~82% (~13k). To spend the L4's spare VRAM in the concurrent regime, run **2 replicas** on the same L4 behind a round-robin LB: measured **~1.25× aggregate** (a single process is partly CPU-bound on 8 vCPU). Two is the knee — **3 replicas regress** (they over-subscribe the GPU). Note flash-attn-2 unpadding was evaluated and gives **no gain** here, because the length-sorted batching already leaves almost no padding to remove.
 
 > **Use `encoding_format: "base64"`.** With the default JSON float-array output, the server is serialization-bound and tops out far lower (nano bulk ~21k vs ~36k tok/s). base64 is byte-identical and is what the OpenAI SDK sends by default.
 
