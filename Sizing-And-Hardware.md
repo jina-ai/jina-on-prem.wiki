@@ -83,6 +83,22 @@ For higher throughput:
 4. **Bigger GPU.** A10G is ~2x L4, A100 ~4x for these models.
 5. **On CPU, pick a bf16-capable host** (Sapphire Rapids / AMX) - the server auto-enables bf16 autocast there for ~2x on embedding models. See [Runtime tuning](#runtime-tuning).
 
+## Frontier: `:gpu-opt-fast` — 100K+ tok/s on one L4 (nano, single-task)
+
+For maximum single-model throughput, **`jina-embeddings-v5-text-nano:gpu-opt-fast`** stacks three lossless fp16 levers on top of `:gpu-opt`:
+1. **LoRA `merge_and_unload`** — bakes one task's adapter into the base weights (exact eval math), removing the per-forward `set_adapter` + LoRA GEMMs (**1.6×**);
+2. **`torch.compile` + `emulate_precision_casts`** — fuses RMSNorm/RoPE/SwiGLU while matching eager's exact fp16/fp32 casts so the embedding is unchanged (**1.3×**);
+3. **lean serving path** — bypasses sentence-transformers' per-call CPU work via a tokenize → compiled-forward → serializer-thread pipeline (**1.3×**).
+
+Measured **105,806 tok/s end-to-end** on a single L4 (`g2-standard-32`, base64), at **cos_min 0.9999987 vs an fp32 reference** — in fact *more* fp16-faithful than the stock server (0.99987). Pure-encode kernel: 47k → **131k**.
+
+```bash
+docker run --gpus all -p 8080:8080 \
+  ghcr.io/jina-ai/jina-airgap/jina-embeddings-v5-text-nano:gpu-opt-fast
+```
+
+**Caveats:** (1) **single-task** — the baked `JINA_MERGE_TASK` (default `retrieval`) fixes the model to one task; other tasks map to it. (2) Needs a **high-vCPU host** (e.g. `g2-standard-32`) to feed the GPU at 100k — on `g2-standard-8` the CPU side caps it. (3) First request triggers the compile (warm at startup). (4) **`-small` does NOT reach 100k on one L4** — at ~3.9× nano's FLOPs/token it tops ~16–20k (a FLOPs wall, not an effort gap); for 100k use ~4–6 L4 replicas, an A100/L40S, or a distilled model. small's fp16 is also borderline at the 0.9999 bar — prefer bf16/fp32 for it.
+
 ## GPU dynamic batching — the `:gpu-opt` images
 
 The stock `:gpu` server runs one `encode()` per request **on the event loop**, so concurrent requests serialize — 32 clients get the same throughput as 1, and you only saturate the GPU by hand-batching 32-256 inputs per request (knob #1 above). The **`:gpu-opt`** tags remove that: a single GPU worker thread **coalesces concurrent requests** and dynamically packs them into length-sorted, token-budgeted batches. Clients can send one input at a time and still saturate the L4.
