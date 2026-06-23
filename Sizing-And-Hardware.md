@@ -97,7 +97,17 @@ docker run --gpus all -p 8080:8080 \
   ghcr.io/jina-ai/jina-airgap/jina-embeddings-v5-text-nano:gpu-opt-fast
 ```
 
-**Caveats:** (1) **single-task** — the baked `JINA_MERGE_TASK` (default `retrieval`) fixes the model to one task; other tasks map to it. (2) Needs a **high-vCPU host** (e.g. `g2-standard-32`) to feed the GPU at 100k — on `g2-standard-8` the CPU side caps it. (3) First request triggers the compile (warm at startup). (4) **`-small` does NOT reach 100k on one L4** — at ~3.9× nano's FLOPs/token it tops ~16–20k (a FLOPs wall, not an effort gap); for 100k use ~4–6 L4 replicas, an A100/L40S, or a distilled model. small's fp16 is also borderline at the 0.9999 bar — prefer bf16/fp32 for it.
+**`-small` — 100k via horizontal scaling.** `jina-embeddings-v5-text-small:gpu-opt-fast` exists too, but at ~3.9× nano's FLOPs/token a *single* L4 tops ~16.5k (a FLOPs wall, not an effort gap; compile is left off as it's latency-unstable on the 28-layer model). For 100k, scale out: **8 replicas on one 8×L4 box (`g2-standard-96`), one per GPU, measured 131,704 tok/s aggregate** — or ~7 single-L4 hosts behind a round-robin LB, or one A100/L40S.
+
+```bash
+# small, one replica per GPU on an 8xL4 box (ports 8080-8087), behind any LB:
+for g in 0 1 2 3 4 5 6 7; do
+  docker run -d --gpus "\"device=$g\"" -p 808$g:8080 \
+    ghcr.io/jina-ai/jina-airgap/jina-embeddings-v5-text-small:gpu-opt-fast
+done
+```
+
+**Caveats:** (1) **single-task** — the baked `JINA_MERGE_TASK` (default `retrieval`) fixes the model to one task; other tasks map to it. (2) nano needs a **high-vCPU host** (e.g. `g2-standard-32`) to feed the GPU at 100k — on `g2-standard-8` the CPU side caps it. (3) First request triggers the compile (warm at startup). (4) **Quality:** no 16-bit small clears cos≥0.9999 vs an fp32 reference — but neither does the stock `:gpu` small (both ~0.99988 vs fp32; it's the 28-layer model's 16-bit floor). `:gpu-opt-fast` small is **cos≥0.9999 vs the stock server** = zero regression vs what's deployed.
 
 ## GPU dynamic batching — the `:gpu-opt` images
 
