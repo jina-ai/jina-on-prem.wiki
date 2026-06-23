@@ -85,12 +85,13 @@ For higher throughput:
 
 ## Frontier: `:gpu-opt-fast` — 100K+ tok/s on one L4 (nano, single-task)
 
-For maximum single-model throughput, **`jina-embeddings-v5-text-nano:gpu-opt-fast`** stacks three lossless fp16 levers on top of `:gpu-opt`:
+For maximum single-model throughput, **`jina-embeddings-v5-text-nano:gpu-opt-fast`** stacks four lossless fp16 levers on top of `:gpu-opt`:
 1. **LoRA `merge_and_unload`** — bakes one task's adapter into the base weights (exact eval math), removing the per-forward `set_adapter` + LoRA GEMMs (**1.6×**);
 2. **`torch.compile` + `emulate_precision_casts`** — fuses RMSNorm/RoPE/SwiGLU while matching eager's exact fp16/fp32 casts so the embedding is unchanged (**1.3×**);
-3. **lean serving path** — bypasses sentence-transformers' per-call CPU work via a tokenize → compiled-forward → serializer-thread pipeline (**1.3×**).
+3. **lean serving path** — bypasses sentence-transformers' per-call CPU work via a tokenize → compiled-forward → serializer-thread pipeline;
+4. **single tokenization** — tokenize once (with prompt) and reuse the ids for both packing and the forward.
 
-Measured **105,806 tok/s end-to-end** on a single L4 (`g2-standard-32`, base64), at **cos_min 0.9999987 vs an fp32 reference** — in fact *more* fp16-faithful than the stock server (0.99987). Pure-encode kernel: 47k → **131k**.
+Measured **102,195 tok/s end-to-end on the STANDARD single-L4 box (`g2-standard-8`: 1 L4, 8 vCPU), single server process** (base64), at **cos_min 0.9999988 vs an fp32 reference** — *more* fp16-faithful than the stock server (0.99987). Pure-encode kernel: 47k → **131k**. (A 32-vCPU box reaches ~105k, but the standard box already clears 100k once the double tokenization is removed — no vCPU upgrade needed.)
 
 ```bash
 docker run --gpus all -p 8080:8080 \
@@ -107,7 +108,7 @@ for g in 0 1 2 3 4 5 6 7; do
 done
 ```
 
-**Caveats:** (1) **single-task** — the baked `JINA_MERGE_TASK` (default `retrieval`) fixes the model to one task; other tasks map to it. (2) nano needs a **high-vCPU host** (e.g. `g2-standard-32`) to feed the GPU at 100k — on `g2-standard-8` the CPU side caps it. (3) First request triggers the compile (warm at startup). (4) **Quality:** no 16-bit small clears cos≥0.9999 vs an fp32 reference — but neither does the stock `:gpu` small (both ~0.99988 vs fp32; it's the 28-layer model's 16-bit floor). `:gpu-opt-fast` small is **cos≥0.9999 vs the stock server** = zero regression vs what's deployed.
+**Caveats:** (1) **single-task** — the baked `JINA_MERGE_TASK` (default `retrieval`) fixes the model to one task; other tasks map to it. (2) nano clears 100k on the standard `g2-standard-8` (8 vCPU); more vCPU only helps marginally above that. (3) First request triggers the compile (warm at startup). (4) **Quality:** no 16-bit small clears cos≥0.9999 vs an fp32 reference — but neither does the stock `:gpu` small (both ~0.99988 vs fp32; it's the 28-layer model's 16-bit floor). `:gpu-opt-fast` small is **cos≥0.9999 vs the stock server** = zero regression vs what's deployed.
 
 ## GPU dynamic batching — the `:gpu-opt` images
 
