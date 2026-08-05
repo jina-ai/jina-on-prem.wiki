@@ -36,7 +36,8 @@ curl http://localhost:8080/health
 | `jina-embeddings-v5-text-nano` | first demo, OpenAI replacement | 239M | ~2GB | yes |
 | `jina-embeddings-v5-text-small` | production multilingual | 677M | ~3GB | yes |
 | `jina-embeddings-v5-omni-small` | multimodal RAG | 1.74B | ~8GB | yes |
-| `jina-reranker-v3` | top-K reranking, 131K context | 597M | ~3GB | yes |
+| `jina-reranker-v3.5` | top-K reranking, 131K context | 0.6B | ~3GB | yes |
+| `jina-reranker-v3` | top-K reranking, lighter host RAM on `:cpu` | 597M | ~3GB | yes |
 | `jina-clip-v2` | image + text search | 865M | ~4GB | yes |
 | `jina-embeddings-v3` | stable, widely deployed | 570M | ~3GB | yes |
 
@@ -64,7 +65,7 @@ Full table: [Model Catalog](Model-Catalog).
 
 | License | Models | Commercial use |
 |---|---|---|
-| CC-BY-NC-4.0 | All v5, v4, v3, reranker-v3, clip-v2, ColBERT, code-embeddings, ReaderLM, vlm | needs commercial license - contact [Elastic sales](https://www.elastic.co/contact) |
+| CC-BY-NC-4.0 | All v5, v4, v3, reranker-v3 / -v3.5, clip-v2, ColBERT, code-embeddings, ReaderLM, vlm | needs commercial license - contact [Elastic sales](https://www.elastic.co/contact) |
 | Apache-2.0 | v2 (all variants), v1, clip-v1, reranker v1 | free for any use |
 
 ## Hardware quick rules
@@ -94,6 +95,7 @@ Full table: [Model Catalog](Model-Catalog).
 |---|---|
 | `permission denied connecting to docker API` | `sudo usermod -aG docker $USER`, reconnect |
 | `Error response: unauthorized` (on `docker pull`) | `docker login ghcr.io -u USER`; needs `read:packages` PAT |
+| `no matching manifest for linux/arm64/v8` | Apple Silicon: add `--platform linux/amd64` to `pull` and `run` |
 | `bind: address already in use` | Map a different port: `-p 9090:8080` |
 | Container exits with CUDA error | Driver too old: `nvidia-smi` should show >=525 |
 | `OOM` on GPU | Check [Model Catalog](Model-Catalog) VRAM; pick smaller model or bigger GPU |

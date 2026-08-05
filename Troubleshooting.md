@@ -86,6 +86,27 @@ echo "ghp_..." | docker login ghcr.io -u YOUR_GH_USERNAME --password-stdin
 
 If using `sudo docker pull`, run `sudo docker login` first (root and user have separate credentials).
 
+## No matching manifest on Apple Silicon
+
+**Symptom**:
+
+```
+Error response from daemon: no matching manifest for linux/arm64/v8 in the manifest list entries: no match for platform in manifest: not found
+```
+
+**Cause**: prebuilt images are published for `linux/amd64` only. On an arm64 daemon (Apple Silicon Mac, arm servers) Docker looks for an arm64 entry in the manifest list, finds none, and refuses rather than picking a foreign architecture on your behalf.
+
+**Fix**: name the platform. Docker then takes the amd64 image and runs it under emulation (Rosetta on macOS):
+
+```bash
+docker pull --platform linux/amd64 ghcr.io/jina-ai/jina-on-prem/jina-embeddings-v5-text-nano:cpu
+docker run --platform linux/amd64 -p 8080:8080 ghcr.io/jina-ai/jina-on-prem/jina-embeddings-v5-text-nano:cpu
+```
+
+The flag is needed on both commands: `pull` chooses which image to fetch, `run` tells the daemon to emulate it. [`scripts/pull-prebuilt.sh`](https://github.com/jina-ai/jina-on-prem/blob/main/scripts/pull-prebuilt.sh) detects an arm64 daemon and adds the flag for you.
+
+Emulated output is correct but the throughput is a fraction of native, so treat this as a way to try the API, not to measure it. For actual development on a Mac, skip Docker and run the server directly - `python jina-on-prem.py serve --model jinaai/jina-embeddings-v5-text-nano` uses native arm64 PyTorch.
+
 ## CUDA mismatch
 
 **Symptom**: GPU container exits immediately with `CUDA error: no kernel image is available for execution on the device` or `forward compatibility was attempted on non supported HW`.
@@ -120,8 +141,29 @@ If `<525`, either update the driver or use the CPU image (`:cpu` tag) which has 
 | v5-omni-nano, v5-omni-small | `==4.57.0` | needs `Qwen3VLVisionConfig` (added in 4.57) |
 | v3 | `==4.48.3` | older base, no qwen3 dependency |
 | reranker-v3 | `==4.51.0` | based on Qwen3 |
+| reranker-v3.5 | `==4.57.3` | Qwen3 with hybrid sliding-window attention; needs `layer_types` (added in 4.55) |
 
 > The bundle phase deletes each model repo's own `requirements.txt` after download. This prevents runtime auto-upgrade by `trust_remote_code` paths that would otherwise call `pip install -r requirements.txt`.
+
+## `OfflineModeIsEnabled` on a reranker
+
+**Symptom**: `jina-reranker-v3.5` raises `huggingface_hub.errors.OfflineModeIsEnabled: Cannot reach https://huggingface.co/api/models/jinaai/jina-reranker-v3.5` while serving a rerank request, even though the container never needs the network.
+
+**Cause**: transformers 4.57.3 sniffs base-mistral tokenizers by calling `huggingface_hub.model_info()` whenever a tokenizer is loaded by repo id instead of by path. The reranker's own `rerank()` re-loads its tokenizer by name, so the probe fires; in an air-gapped container it cannot complete.
+
+**Fix**: none needed with the official images - the server disables the probe when `HF_HUB_OFFLINE=1` or `TRANSFORMERS_OFFLINE=1` is set. If you run `serve` outside Docker, **set one of those variables**, otherwise the bypass stays inactive and you will hit the error.
+
+Only 4.57.3 is affected. Verified on `jina-reranker-v3.5`, loading by repo id with `HF_HUB_OFFLINE=1`:
+
+| transformers | Without the bypass |
+|---|---|
+| 4.56.2 | works |
+| 4.57.0 | works, but the release is yanked on PyPI |
+| 4.57.1 | works |
+| 4.57.2 | fails differently - `FileNotFoundError` from `os.listdir(<repo id>)` |
+| 4.57.3 | fails - `OfflineModeIsEnabled` |
+
+All working versions produce identical scores, so the pin is about offline behaviour, not quality.
 
 ## Wrong endpoint returns 500
 
